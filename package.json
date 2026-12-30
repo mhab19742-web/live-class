@@ -1,0 +1,15 @@
+{
+  "name": "live-class",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Live lecture rooms with host/teacher/student mic control (LiveKit)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/e2e.mjs"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "livekit-server-sdk": "^2.13.0"
+  }
+}
