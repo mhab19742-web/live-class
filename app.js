@@ -29,6 +29,7 @@ const state = {
   board: { strokes: [], color: '#1f2937', width: 4, drawing: null },
   staffCode: '',
   classCode: null,
+  wasAllowed: false,
 };
 
 const COLORS = ['#1f2937', '#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed'];
@@ -97,27 +98,58 @@ function readUrl() {
   return { room, role, code };
 }
 
+function savedRoom() {
+  return localStorage.getItem('lc_room') || '';
+}
+
+function savedJoinCode(room) {
+  return localStorage.getItem('lc_joincode_' + room) || '';
+}
+
+function showFirstTime() {
+  $('returning').classList.add('hidden');
+  $('firstTime').classList.remove('hidden');
+  $('nameInput').focus();
+}
+
+function showReturning(name, room) {
+  const code = savedJoinCode(room);
+  $('hiName').textContent = 'Hi ' + name;
+  $('roomLine').textContent = 'Room: ' + room + (code ? ' · code saved' : '');
+  $('returning').classList.remove('hidden');
+  $('firstTime').classList.add('hidden');
+}
+
 function initJoin() {
   const joinBtn = $('joinBtn');
   joinBtn.disabled = false;
   joinBtn.textContent = 'Join class';
   const { room, role, code } = readUrl();
-  state.roomName = room;
-  $('roomInput').value = room;
-  const savedName = localStorage.getItem('lc_name') || '';
-  $('nameInput').value = savedName;
+  const name = localStorage.getItem('lc_name') || '';
+  const known = (new URLSearchParams(location.search).get('room') || savedRoom() || 'main').slice(0, 40);
+  state.roomName = known;
+  $('roomInput').value = known;
+  $('nameInput').value = name;
+
   if (role && code) {
+    // staff link
     $('staffBox').classList.remove('hidden');
     $('roleInput').value = role;
     $('codeInput').value = code;
-    if (savedName) {
-      // one click from his own link: name is already known
+    $('returning').classList.add('hidden');
+    $('firstTime').classList.remove('hidden');
+    if (name) {
       join(role, code);
       return;
     }
     $('nameInput').focus();
-  } else if (savedName) {
-    $('joinBtn').focus();
+    return;
+  }
+
+  if (name) {
+    showReturning(name, known);
+  } else {
+    $('roomLabel').classList.toggle('hidden', !!new URLSearchParams(location.search).get('room') || !!savedRoom());
   }
 }
 
@@ -126,27 +158,38 @@ function joinError(msg) {
 }
 
 async function join(role, code) {
-  const name = $('nameInput').value.trim();
-  const room = $('roomInput').value.trim() || 'main';
+  const name = ($('nameInput').value || localStorage.getItem('lc_name') || '').trim();
+  const room = ($('roomInput').value || savedRoom() || 'main').trim().slice(0, 40);
   joinError('');
   if (!name) {
     joinError('Please enter your name.');
     $('nameInput').focus();
     return;
   }
-  localStorage.setItem('lc_name', name);
+  const typedCode = ($('joinCodeInput').value || '').trim();
+  const joinCode = typedCode || savedJoinCode(room);
   state.name = name;
   state.roomName = room;
-
-  const joinCode = ($('joinCodeInput').value || '').trim();
   if (role === 'host' || role === 'teacher') state.staffCode = code || '';
   $('joinBtn').disabled = true;
+  $('quickJoinBtn').disabled = true;
   const { ok, data } = await api('/api/token', { name, room, code, role, joinCode });
   $('joinBtn').disabled = false;
+  $('quickJoinBtn').disabled = false;
   if (!ok) {
     joinError(data.error || 'Could not join. Try again.');
+    if (data.code === 'code_wrong' || data.code === 'code_required') {
+      $('returning').classList.add('hidden');
+      $('firstTime').classList.remove('hidden');
+      $('nameInput').value = name;
+      $('joinCodeInput').value = '';
+      $('joinCodeInput').focus();
+    }
     return;
   }
+  localStorage.setItem('lc_name', name);
+  localStorage.setItem('lc_room', room);
+  if (role !== 'host' && role !== 'teacher' && joinCode) localStorage.setItem('lc_joincode_' + room, joinCode.toUpperCase());
   state.token = data.token;
   state.wsUrl = data.wsUrl;
   state.identity = data.identity;
@@ -213,6 +256,8 @@ async function onConnected() {
   badge.textContent = state.role;
   badge.className = 'badge ' + state.role;
   $('muteAllBtn').classList.toggle('hidden', state.role !== 'host');
+  $('camBtn').classList.toggle('hidden', state.role === 'student');
+  $('shareBtn').classList.toggle('hidden', state.role === 'student');
   $('hostQuestionForm').classList.toggle('hidden', !isStaff());
   $('boardHint').textContent = isStaff()
     ? 'You can draw. Everyone in the class sees the board.'
@@ -505,11 +550,13 @@ function refresh() {
 
   paintSpeaking();
   renderControls();
+  renderStatus();
   renderQuestion();
 }
 
 function layoutGrid(n) {
-  const cols = n <= 1 ? 1 : n === 2 ? 2 : n === 3 ? 3 : n === 4 ? 2 : n <= 6 ? 3 : n === 9 ? 3 : 4;
+  let cols = n <= 1 ? 1 : n === 2 ? 2 : n === 3 ? 3 : n === 4 ? 2 : n <= 6 ? 3 : n === 9 ? 3 : 4;
+  if (window.matchMedia('(max-width: 560px)').matches) cols = n <= 2 ? 1 : 2;
   $('grid').style.setProperty('--cols', String(cols));
 
 }
@@ -527,7 +574,47 @@ function paintSpeaking() {
     : '';
 }
 
+function renderStatus() {
+  const bar = $('statusLine');
+  if (state.role !== 'student' || !state.room) {
+    bar.classList.add('hidden');
+    return;
+  }
+  const pub = state.room.localParticipant.getTrackPublication(Track.Source.Microphone);
+  const live = pub && !pub.isMuted;
+  let en = '';
+  let ar = '';
+  let kind = 'wait';
+  if (!state.micAllowed) {
+    if (state.wasAllowed) {
+      en = 'The teacher muted you';
+      ar = 'المايك مقفول';
+      kind = 'wait';
+    } else if (state.handUp) {
+      en = 'Hand raised — waiting for the teacher';
+      ar = 'مستني المدرس يفتحلك المايك';
+      kind = 'wait';
+    } else {
+      en = 'Waiting for the teacher to allow your mic';
+      ar = 'مستني المدرس يفتحلك المايك';
+      kind = 'wait';
+    }
+  } else if (live) {
+    en = 'You can talk now';
+    ar = 'المايك مفتوح، اتكلم عادي';
+    kind = 'live';
+  } else {
+    en = 'You can talk now — tap the mic to speak';
+    ar = 'المايك مفتوح، اتكلم عادي';
+    kind = 'ok';
+  }
+  $('statusEn').textContent = en;
+  $('statusAr').textContent = ar;
+  bar.className = 'statusbar ' + kind;
+}
+
 function renderControls() {
+  if (!state.room) return;
   const me = state.room.localParticipant;
   const micPub = me.getTrackPublication(Track.Source.Microphone);
   const micOn = micPub && !micPub.isMuted;
@@ -539,7 +626,7 @@ function renderControls() {
 
   const camPub = me.getTrackPublication(Track.Source.Camera);
   const camOn = camPub && !camPub.isMuted;
-  $('camBtn').className = 'ctl ' + (camOn ? 'on' : 'off');
+  $('camBtn').className = 'ctl ' + (camOn ? 'on' : 'off') + (state.role === 'student' ? ' hidden' : '');
   $('camBtn').querySelector('.lbl').textContent = camOn ? 'Camera off' : 'Camera';
   $('camBtn').querySelector('.k').innerHTML = camOn ? icon('cam') : icon('camOff');
 
@@ -628,14 +715,14 @@ async function control(action, target) {
 }
 
 function onPermissionsChanged(prev, participant) {
-  refresh();
-  if (!participant || participant.identity !== state.identity) return;
-  const canPublish = state.room.localParticipant.permissions
-    ? state.room.localParticipant.permissions.canPublish
-    : false;
-  if (state.role === 'student') {
+  const mine = !participant || participant.identity === state.identity;
+  if (mine && state.room && state.role === 'student') {
+    const canPublish = state.room.localParticipant.permissions
+      ? state.room.localParticipant.permissions.canPublish
+      : false;
     if (canPublish && !state.micAllowed) {
       state.micAllowed = true;
+      state.wasAllowed = true;
       state.room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
       toast('The host allowed you to speak');
     } else if (!canPublish && state.micAllowed) {
@@ -643,7 +730,7 @@ function onPermissionsChanged(prev, participant) {
       toast('The host muted you', true);
     }
   }
-  renderControls();
+  refresh();
 }
 
 async function toggleMic() {
@@ -946,6 +1033,11 @@ function switchTab(name) {
 
 /* ------------------------------- wiring ------------------------------- */
 $('joinBtn').onclick = () => join(null, '');
+$('quickJoinBtn').onclick = () => join(null, '');
+$('changeNameBtn').onclick = () => {
+  showFirstTime();
+  $('nameInput').value = localStorage.getItem('lc_name') || '';
+};
 $('codeChip').onclick = openCodeModal;
 $('codeClose').onclick = closeCodeModal;
 $('codeGen').onclick = () => {
@@ -1014,6 +1106,9 @@ $('clearBtn').onclick = () => {
 };
 document.querySelectorAll('.tab').forEach((t) => {
   t.onclick = () => switchTab(t.dataset.tab);
+});
+window.addEventListener('resize', () => {
+  if (state.room) refresh();
 });
 window.addEventListener('beforeunload', () => {
   if (state.room) state.room.disconnect();
