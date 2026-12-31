@@ -98,12 +98,13 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 }
 .tile {
   position: relative; background: #0e1526; border: 1px solid var(--line);
-  border-radius: var(--radius); overflow: hidden; min-height: 120px; min-width: 0; aspect-ratio: 16 / 10;
+  border-radius: var(--radius); overflow: hidden; min-height: 120px; min-width: 0; max-height: 100%; aspect-ratio: 16 / 10;
   display: grid; place-items: center;
 }
 .tile.speaking { border-color: var(--accent2); box-shadow: 0 0 0 2px rgba(34,197,94,.35); }
-.tile video { width: 100%; height: 100%; object-fit: cover; display: none; background: #000; }
+.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; background: #000; }
 .tile.has-video video { display: block; }
+.tile.has-video .avatar { display: none; }
 .tile .avatar {
   width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
   font-size: 24px; font-weight: 700; color: #dbe4ff;
