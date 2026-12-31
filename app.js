@@ -27,6 +27,8 @@ const state = {
   myAnswer: null,
   answers: {},
   board: { strokes: [], color: '#1f2937', width: 4, drawing: null },
+  staffCode: '',
+  classCode: null,
 };
 
 const COLORS = ['#1f2937', '#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed'];
@@ -136,8 +138,10 @@ async function join(role, code) {
   state.name = name;
   state.roomName = room;
 
+  const joinCode = ($('joinCodeInput').value || '').trim();
+  if (role === 'host' || role === 'teacher') state.staffCode = code || '';
   $('joinBtn').disabled = true;
-  const { ok, data } = await api('/api/token', { name, room, code, role });
+  const { ok, data } = await api('/api/token', { name, room, code, role, joinCode });
   $('joinBtn').disabled = false;
   if (!ok) {
     joinError(data.error || 'Could not join. Try again.');
@@ -229,8 +233,87 @@ async function onConnected() {
       /* no camera is fine */
     }
   }
+  if (state.role === 'host') await syncClassCode();
   refresh();
   drawAll();
+}
+
+/* --------------------------- class code (host) --------------------------- */
+const codeKey = () => 'lc_code_' + state.roomName;
+
+function cleanCode(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+}
+
+function renderCodeChip() {
+  const chip = $('codeChip');
+  if (state.role !== 'host') {
+    chip.classList.add('hidden');
+    return;
+  }
+  chip.classList.remove('hidden');
+  chip.textContent = state.classCode ? `Code ${state.classCode}` : 'Code: off';
+  chip.classList.toggle('chip-on', !!state.classCode);
+}
+
+async function pushRoomCode(code) {
+  const { ok, data } = await api('/api/roomcode', {
+    room: state.roomName,
+    joinCode: code || '',
+    hostCode: state.staffCode,
+  });
+  if (!ok) {
+    toast(data.error || 'Could not save the class code', true);
+    return false;
+  }
+  state.classCode = data.joinCode || null;
+  if (state.classCode) localStorage.setItem(codeKey(), state.classCode);
+  else localStorage.removeItem(codeKey());
+  renderCodeChip();
+  return true;
+}
+
+async function syncClassCode() {
+  const local = cleanCode(localStorage.getItem(codeKey()) || '');
+  if (local) {
+    await pushRoomCode(local); // re-apply this room's code for the new session
+    return;
+  }
+  try {
+    const url = `/api/roomcode?room=${encodeURIComponent(state.roomName)}&hostCode=${encodeURIComponent(state.staffCode)}`;
+    const res = await fetch(url);
+    const d = await res.json().catch(() => ({}));
+    state.classCode = d.joinCode ? cleanCode(d.joinCode) : null;
+    if (state.classCode) localStorage.setItem(codeKey(), state.classCode);
+  } catch (_) {}
+  renderCodeChip();
+}
+
+function openCodeModal() {
+  if (state.role !== 'host') return;
+  $('codeModalInput').value = state.classCode || '';
+  $('codeMsg').textContent = '';
+  $('codeModal').classList.remove('hidden');
+}
+
+function closeCodeModal() {
+  $('codeModal').classList.add('hidden');
+}
+
+function randomCode() {
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 5; i++) out += a[Math.floor(Math.random() * a.length)];
+  return out;
+}
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label + ' copied');
+  } catch (e) {
+    toast('Copy did not work — select and copy it by hand', true);
+  }
 }
 
 function onDisconnected() {
@@ -863,6 +946,42 @@ function switchTab(name) {
 
 /* ------------------------------- wiring ------------------------------- */
 $('joinBtn').onclick = () => join(null, '');
+$('codeChip').onclick = openCodeModal;
+$('codeClose').onclick = closeCodeModal;
+$('codeGen').onclick = () => {
+  $('codeModalInput').value = randomCode();
+};
+$('codeCopy').onclick = () => {
+  const v = cleanCode($('codeModalInput').value) || state.classCode;
+  if (v) copyText(v, 'Code');
+};
+$('codeCopyLink').onclick = () => {
+  const base = location.origin + location.pathname + '?room=' + encodeURIComponent(state.roomName);
+  copyText(base, 'Student link');
+};
+$('codeSave').onclick = async () => {
+  const v = cleanCode($('codeModalInput').value);
+  if (v && v.length < 3) {
+    $('codeMsg').textContent = 'Use at least 3 letters or numbers.';
+    return;
+  }
+  const ok = await pushRoomCode(v);
+  if (ok) {
+    closeCodeModal();
+    toast(v ? `Class code is now ${v}` : 'Class code turned off');
+  }
+};
+$('codeOff').onclick = async () => {
+  $('codeModalInput').value = '';
+  const ok = await pushRoomCode('');
+  if (ok) {
+    closeCodeModal();
+    toast('Class code turned off — anyone with the link can join');
+  }
+};
+$('codeModalInput').addEventListener('input', (e) => {
+  e.target.value = cleanCode(e.target.value);
+});
 $('staffToggle').onclick = () => $('staffBox').classList.toggle('hidden');
 $('staffJoinBtn').onclick = () => join($('roleInput').value, $('codeInput').value);
 $('codeInput').addEventListener('keydown', (e) => {

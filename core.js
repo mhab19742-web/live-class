@@ -73,6 +73,56 @@ function parseMeta(metadata) {
   }
 }
 
+function normalizeCode(v) {
+  return String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+// The class code lives on the LiveKit room's metadata, so the token endpoint
+// (which runs on a stateless serverless function) can read it at join time.
+async function readRoomCode(c, room) {
+  const svc = roomService(c);
+  try {
+    const rooms = await svc.listRooms([room]);
+    if (!rooms || !rooms.length) return null;
+    const meta = parseMeta(rooms[0].metadata);
+    return meta.joinCode ? normalizeCode(meta.joinCode) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function setRoomCode(body, req, c) {
+  const room = safeRoom(body.room);
+  if (!room) return { status: 400, json: { error: 'Invalid room name.' } };
+
+  // Only the host may change it: either the host passcode, or a live host token.
+  let allowed = String(body.hostCode || '').trim() === c.hostCode;
+  if (!allowed && req && req.headers && req.headers.authorization) {
+    const ctx = await callerContext(req, c);
+    if (!ctx.error && ctx.role === 'host') allowed = true;
+  }
+  if (!allowed) return { status: 401, json: { error: 'Only the host can change the class code.' } };
+
+  const raw = normalizeCode(body.joinCode);
+  if (raw && !/^[A-Z0-9]{3,10}$/.test(raw)) {
+    return { status: 400, json: { error: 'Use 3 to 10 letters or numbers.' } };
+  }
+  const code = raw || null;
+  const metadata = JSON.stringify({ joinCode: code });
+  const svc = roomService(c);
+  const rooms = await svc.listRooms([room]).catch(() => []);
+  if (rooms && rooms.length) {
+    await svc.updateRoomMetadata(room, metadata);
+  } else {
+    try {
+      await svc.createRoom({ name: room, emptyTimeout: 86400, metadata });
+    } catch (e) {
+      await svc.createRoom({ name: room, emptyTimeout: 3600, metadata });
+    }
+  }
+  return { status: 200, json: { ok: true, room, joinCode: code } };
+}
+
 function grantsFor(role, room) {
   const base = {
     roomJoin: true,
@@ -90,7 +140,7 @@ function grantsFor(role, room) {
   return { ...base, canPublish: true, canPublishSources: ALL_SOURCES };
 }
 
-async function mintToken({ name, room, code, role: requested }, c) {
+async function mintToken({ name, room, code, joinCode, role: requested }, c) {
   const cleanRoom = safeRoom(room);
   if (!cleanRoom) return { status: 400, json: { error: 'Invalid room name. Use letters, numbers, - or _ (max 40).' } };
   const cleanName = safeName(name);
@@ -98,6 +148,25 @@ async function mintToken({ name, room, code, role: requested }, c) {
 
   const role = roleFromCode(code, c, requested);
   if (!role) return { status: 403, json: { error: 'Wrong passcode.' } };
+
+  if (role === 'student') {
+    const needed = await readRoomCode(c, cleanRoom);
+    if (needed) {
+      const given = normalizeCode(joinCode);
+      if (!given) {
+        return {
+          status: 403,
+          json: { error: 'This class needs a class code. Ask your teacher for it.', code: 'code_required' },
+        };
+      }
+      if (given !== needed) {
+        return {
+          status: 403,
+          json: { error: 'Wrong class code. Check it with your teacher.', code: 'code_wrong' },
+        };
+      }
+    }
+  }
 
   const identity = `${role}-${crypto.randomUUID()}`;
   const metadata = JSON.stringify({ role, name: cleanName });
@@ -272,4 +341,4 @@ async function control(body, req, c) {
   return { status: 400, json: { error: 'Unknown action.' } };
 }
 
-module.exports = { config, mintToken, control, safeRoom };
+module.exports = { config, mintToken, control, safeRoom, setRoomCode, readRoomCode };

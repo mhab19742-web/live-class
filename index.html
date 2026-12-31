@@ -203,6 +203,14 @@ svg { display: block; }
 .prow svg { width: 15px; height: 15px; opacity: .85; }
 .prow .role { margin-left: auto; }
 
+
+.hint { color: var(--muted); font-size: 12px; font-weight: 400; }
+.badge.chip { cursor: pointer; background: #1d3a2a; color: #b9f6cf; border: 1px solid #2f6b48; }
+.modal { position: fixed; inset: 0; background: rgba(4,8,18,.72); display: grid; place-items: center; z-index: 60; padding: 18px; }
+.modalCard { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+.modalCard h3 { margin: 0 0 8px; font-size: 18px; }
+.modalCard input { margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .12em; font-size: 18px; text-align: center; }
+.modalBtns { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 </style>
 </head>
 <body>
@@ -216,6 +224,9 @@ svg { display: block; }
     </label>
     <label for="roomInput">Class room
       <input id="roomInput" maxlength="40" placeholder="main" autocomplete="off">
+    </label>
+    <label for="joinCodeInput">Class code <span class="hint">(only if your teacher gave you one)</span>
+      <input id="joinCodeInput" maxlength="10" placeholder="e.g. K7M2Q" autocapitalize="characters" autocomplete="off" spellcheck="false">
     </label>
     <button id="joinBtn" class="primary" disabled>Loading…</button>
 
@@ -244,6 +255,7 @@ svg { display: block; }
       <span id="connDot" class="dot"></span>
       <span id="roomLabel">main</span>
       <span id="roleBadge" class="badge">student</span>
+      <button id="codeChip" class="badge chip hidden" title="Class code">CODE</button>
     </div>
     <div class="hright">
       <span id="speakingLabel"></span>
@@ -308,6 +320,23 @@ svg { display: block; }
     <button id="muteAllBtn" class="ctl hidden"><span class="k">🔇</span><span class="lbl">Mute all</span></button>
     <button id="leaveBtn" class="ctl leave"><span class="k">⏻</span><span class="lbl">Leave</span></button>
   </footer>
+</div>
+
+<div id="codeModal" class="modal hidden">
+  <div class="modalCard">
+    <h3>Class code</h3>
+    <p class="hint">Students must type this code before they can join this room. Leave it empty and anyone with the link can join.</p>
+    <input id="codeModalInput" maxlength="10" placeholder="e.g. K7M2Q" autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <div class="modalBtns">
+      <button id="codeGen" class="mini">Generate</button>
+      <button id="codeCopy" class="mini">Copy code</button>
+      <button id="codeCopyLink" class="mini">Copy student link</button>
+      <button id="codeOff" class="mini danger">Turn off</button>
+    </div>
+    <button id="codeSave" class="primary">Save code</button>
+    <button id="codeClose" class="link">Close</button>
+    <div id="codeMsg" class="hint"></div>
+  </div>
 </div>
 
 <div id="toasts"></div>
