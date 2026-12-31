@@ -149,7 +149,7 @@ function initJoin() {
   if (name) {
     showReturning(name, known);
   } else {
-    $('roomLabel').classList.toggle('hidden', !!new URLSearchParams(location.search).get('room') || !!savedRoom());
+    $('roomFieldLabel').classList.toggle('hidden', !!new URLSearchParams(location.search).get('room') || !!savedRoom());
   }
 }
 
